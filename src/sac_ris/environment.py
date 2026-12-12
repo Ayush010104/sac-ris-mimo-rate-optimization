@@ -10,9 +10,38 @@ import random
 
 import numpy as np
 import torch
+from numpy import argsort, sort
 
 from .actions import normalize_action_after_adding_change
-from .water_filling import GWF
+
+
+def _water_filling(power: float, gain: np.ndarray, weight: np.ndarray):
+    """Classical water-filling power allocation, used by `get_optimal_value`
+    to compute a channel-capacity upper bound for screening/benchmarking."""
+    a = sort(gain)[::-1]
+    height = sort(1 / (weight * a))
+    ind = argsort(1 / (weight * a))
+    weight = weight[ind]
+
+    channel = len(a) - 1
+    index = channel
+    is_done = False
+
+    while not is_done:
+        p_test = 0.0
+        for i in range(channel):
+            p_test += (height[channel] - height[i]) * weight[i]
+        if (power - p_test) >= 0:
+            index = channel
+            break
+        channel -= 1
+
+    value = power - p_test
+    water_level = value / np.sum(weight[: index + 1]) + height[index]
+    power_alloc = (water_level - height) * weight
+    power_alloc[power_alloc < 0] = 0
+
+    return water_level, index, value, power_alloc, height
 
 
 def db_to_linear(x):
@@ -136,7 +165,7 @@ class Environment:
             weight = np.ones(4)
             gain = (S_tot ** 2) / self.sigma2
 
-            _, _, _, power_alloc, _ = GWF(self.P_tx, gain, weight)
+            _, _, _, power_alloc, _ = _water_filling(self.P_tx, gain, weight)
 
             S_sq = np.square(S_tot)
             curr_rate = sum(
